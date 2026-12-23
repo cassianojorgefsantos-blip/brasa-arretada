@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#FBF6EC">
+<title>Painel do dono | Brasa Arretada</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<script type="module" src="/src/painel/main.ts"></script>
+</head>
+<body data-tela="carregando">
+<header id="faixa" class="faixa" hidden></header>
+<p id="rede" class="rede" role="status" hidden></p>
+<nav id="abas" class="abas" aria-label="Painel" hidden></nav>
+<main id="app">
+  <section id="lista" class="col col--lista" aria-label="Cardápio" hidden></section>
+  <section id="detalhe" class="col col--det"><p class="vazio">Carregando cardápio…</p></section>
+</main>
+<p id="anuncio" class="sr" role="status" aria-live="polite"></p>
+<div id="toast" class="toast" aria-hidden="true" hidden></div>
+<noscript><p class="vazio">O painel precisa de JavaScript.</p></noscript>
+</body>
+</html>

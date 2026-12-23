@@ -1,0 +1,4 @@
+# Site público = modo demonstração: sem servidor. Para um cliente com painel real, apague a linha "api".
+api
+db
+scripts

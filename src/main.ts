@@ -4,7 +4,9 @@ import './styles.css';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
-import { BUILD, CATS, MENU, WA_NUMBER, brl, type Cat, type Item } from './data';
+import { BUILD, CATS, WA_NUMBER, brl, type Cat } from './data';
+import { abertoEm, estadoInicial, precoCurto, reais, tabelaHorarios, type Estado, type Item } from './cardapio/comum';
+import { acompanharCardapio } from './cardapio/publico';
 import credits from './credits.json';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -12,6 +14,11 @@ const $ = <T extends HTMLElement>(s: string, r: ParentNode = document) => r.quer
 const $$ = <T extends HTMLElement>(s: string, r: ParentNode = document) => Array.from(r.querySelectorAll<T>(s));
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const coarse = matchMedia('(pointer: coarse)').matches;
+
+/* ---------- estado do cardápio (painel do dono muda; src/data.ts é o valor inicial) ---------- */
+let estado: Estado = estadoInicial();
+const INICIAL = new Map(estadoInicial().itens.map((i) => [i.id, i]));
+const achar = (id: string | undefined) => estado.itens.find((i) => i.id === id);
 
 /* ---------- rolagem suave ---------- */
 let lenis: Lenis | null = null;
@@ -105,6 +112,7 @@ function openCart() {
   setTimeout(() => $<HTMLElement>('[data-cart-close]').focus(), 50);
 }
 function closeCart() {
+  limparAvisos();
   cartEl.classList.remove('open');
   cartEl.setAttribute('aria-hidden', 'true');
   scrim.classList.remove('on');
@@ -126,7 +134,7 @@ addEventListener('keydown', (e) => {
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   }
 });
-$('#clearCart').addEventListener('click', () => { cart = []; sync(); });
+$('#clearCart').addEventListener('click', () => { cart = []; limparAvisos(); sync(); });
 [nameIn, addrIn].forEach((i) => i.addEventListener('input', sync));
 $$('input[name="how"]').forEach((r) => r.addEventListener('change', () => {
   addrField.hidden = ($('input[name="how"]:checked') as HTMLInputElement).value !== 'Entrega';
@@ -139,8 +147,8 @@ $$('[data-order]').forEach((a) => a.addEventListener('click', (e) => {
 document.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-add]');
   if (!b) return;
-  const it = MENU.find((m) => m.id === b.dataset.add);
-  if (it) add({ id: it.id, name: it.name, price: it.price });
+  const it = achar(b.dataset.add);
+  if (it?.aVenda) add({ id: it.id, name: it.nome, price: it.preco / 100 });
 });
 
 /* ---------- cardápio com filtro ---------- */
@@ -148,19 +156,27 @@ const tabs = $('#tabs'), menu = $('#menu');
 let current: Cat = 'Burgers';
 function card(it: Item): HTMLLIElement {
   const li = document.createElement('li');
-  li.className = 'mi';
-  li.innerHTML = `${it.tag ? '<span class="mi__tag"></span>' : ''}<h3></h3><p></p><div class="mi__buy"><span class="mi__price" data-assumed><small>R$</small><span></span></span><button type="button" class="add" data-add="${it.id}"></button></div>`;
+  li.className = 'mi' + (it.foto ? ' mi--foto' : '') + (it.aVenda ? '' : ' mi--esgotado');
+  li.innerHTML = `${it.foto ? '<img class="mi__foto" alt="" decoding="async">' : ''}${it.tag ? '<span class="mi__tag"></span>' : ''}<h3></h3><p></p><div class="mi__buy"><span class="mi__price" data-assumed><small>R$</small><span></span></span><button type="button" class="add"></button></div>`;
+  if (it.foto) $<HTMLImageElement>('.mi__foto', li).src = it.foto;
   if (it.tag) $('.mi__tag', li).textContent = it.tag;
-  $('h3', li).textContent = it.name;
+  $('h3', li).textContent = it.nome;
   $('p', li).textContent = it.desc;
-  $('.mi__price span', li).textContent = String(it.price);
-  const btn = $('.add', li);
-  btn.textContent = '+ Adicionar';
-  btn.setAttribute('aria-label', `Adicionar ${it.name} ao carrinho, ${brl(it.price)}`);
+  $('.mi__price span', li).textContent = precoCurto(it.preco);
+  const btn = $<HTMLButtonElement>('.add', li);
+  if (it.aVenda) {
+    btn.dataset.add = it.id;
+    btn.textContent = '+ Adicionar';
+    btn.setAttribute('aria-label', `Adicionar ${it.nome} ao carrinho, ${reais(it.preco)}`);
+  } else {
+    btn.disabled = true;
+    btn.textContent = it.voltaEm === null ? 'Esgotado' : 'Esgotado hoje';
+    btn.setAttribute('aria-label', `${it.nome}: esgotado`);
+  }
   return li;
 }
 function renderMenu(animate: boolean) {
-  menu.replaceChildren(...MENU.filter((m) => m.cat === current).map(card));
+  menu.replaceChildren(...estado.itens.filter((m) => m.cat === current).map(card));
   tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cat === current)));
   if (animate && !reduced) gsap.from('.mi', { y: 24, opacity: 0, duration: 0.5, stagger: 0.05, ease: 'power3.out', clearProps: 'all' });
 }
@@ -170,7 +186,58 @@ CATS.forEach((c) => {
   b.addEventListener('click', () => { if (current !== c) { current = c; renderMenu(true); ScrollTrigger.refresh(); } });
   tabs.append(b);
 });
-renderMenu(false);
+
+/* ---------- destaques (os três cartões fixos do HTML) ---------- */
+const destaques = $$('.fcard').map((el) => {
+  const img = $<HTMLImageElement>('img', el);
+  return {
+    el, img, btn: $<HTMLButtonElement>('.price', el), id: $('.price', el).dataset.add!,
+    h3: $('h3', el).textContent!, p: $('p', el).textContent!,
+    src: img.getAttribute('src')!, srcset: img.getAttribute('srcset')!, alt: img.alt,
+  };
+});
+function renderDestaques() {
+  for (const d of destaques) {
+    const it = achar(d.id), ini = INICIAL.get(d.id)!;
+    d.el.hidden = !it;
+    if (!it) continue;
+    $('h3', d.el).textContent = it.nome === ini.nome ? d.h3 : it.nome;
+    $('p', d.el).textContent = it.desc === ini.desc ? d.p : it.desc;
+    if (it.foto) { d.img.removeAttribute('srcset'); d.img.src = it.foto; d.img.alt = it.nome; }
+    else if (d.img.getAttribute('src') !== d.src) { d.img.setAttribute('srcset', d.srcset); d.img.src = d.src; d.img.alt = d.alt; }
+    const rs = document.createElement('small'); rs.textContent = 'R$';
+    const acao = document.createElement('span');
+    acao.textContent = it.aVenda ? '+ pedir' : it.voltaEm === null ? 'Esgotado' : 'Esgotado hoje';
+    d.btn.replaceChildren(rs, precoCurto(it.preco), acao);
+    d.btn.disabled = !it.aVenda;
+    d.btn.setAttribute('aria-label', it.aVenda ? `Adicionar ${it.nome} ao carrinho, ${reais(it.preco)}` : `${it.nome}: esgotado, ${reais(it.preco)}`);
+  }
+}
+
+/* ---------- carrinho salvo acompanha o cardápio ---------- */
+// os avisos se somam até o carrinho ser fechado ou esvaziado
+const avisos = new Set<string>();
+function limparAvisos() { avisos.clear(); $('#cartNotice').hidden = true; }
+function conciliarCarrinho() {
+  const sairam: string[] = [], mudaram: string[] = [];
+  cart = cart.filter((l) => {
+    if (l.id.startsWith('custom:')) return true;
+    const it = achar(l.id);
+    if (!it || !it.aVenda) { sairam.push(l.name); return false; }
+    if (Math.round(l.price * 100) !== it.preco) mudaram.push(`${it.nome} agora custa ${reais(it.preco)}`);
+    l.name = it.nome;
+    l.price = it.preco / 100;
+    return true;
+  });
+  sairam.forEach((n) => avisos.add(`${n} saiu do pedido (esgotado).`));
+  mudaram.forEach((m) => avisos.add(`${m}.`));
+  if (sairam.length || mudaram.length) {
+    const el = $('#cartNotice');
+    el.textContent = [...avisos].join(' ');
+    el.hidden = false;
+  }
+  sync();
+}
 
 /* ---------- monte seu burger ---------- */
 const form = $<HTMLFormElement>('#build');
@@ -237,20 +304,37 @@ form.addEventListener('submit', (e) => {
 drawStack();
 built = true;
 
-/* ---------- aberto agora (horário de Recife) ---------- */
+/* ---------- aberto agora e tabela de horários (Recife) ---------- */
 function openNow() {
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Recife', weekday: 'short', hour: 'numeric', minute: 'numeric', hour12: false }).formatToParts(new Date());
-  const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(parts.find((p) => p.type === 'weekday')!.value);
-  const mins = (Number(parts.find((p) => p.type === 'hour')!.value) % 24) * 60 + Number(parts.find((p) => p.type === 'minute')!.value);
-  // [abre, fecha] em minutos por dia da semana (domingo = 0); fecha > 1440 vira madrugada do dia seguinte
-  const H: Array<[number, number] | null> = [[17 * 60, 23 * 60], null, [18 * 60, 23 * 60], [18 * 60, 23 * 60], [18 * 60, 23 * 60], [18 * 60, 24 * 60 + 30], [18 * 60, 24 * 60 + 30]];
-  const today = H[wd], yest = H[(wd + 6) % 7];
-  const open = (today && mins >= today[0] && mins < Math.min(today[1], 1440)) || (yest && yest[1] > 1440 && mins < yest[1] - 1440);
+  const open = abertoEm(estado.horarios);
   const el = $('#openNow');
   el.className = 'nowopen ' + (open ? 'is-open' : 'is-closed');
   el.textContent = open ? 'Aberto agora' : 'Fechado agora';
 }
-openNow();
+function renderHoras() {
+  $('.hours').replaceChildren(...tabelaHorarios(estado.horarios).map(([dias, horas]) => {
+    const div = document.createElement('div');
+    const dt = document.createElement('dt'); dt.textContent = dias;
+    const dd = document.createElement('dd'); dd.textContent = horas;
+    div.append(dt, dd);
+    return div;
+  }));
+}
+
+/* ---------- liga o site ao cardápio ---------- */
+let desenhado = false;
+acompanharCardapio((novo, confirmado) => {
+  estado = novo;
+  renderMenu(false);
+  renderDestaques();
+  renderHoras();
+  openNow();
+  if (confirmado) conciliarCarrinho();
+  if (desenhado) ScrollTrigger.refresh();
+  desenhado = true;
+});
+// a casa abre ou fecha com a página parada
+setInterval(openNow, 60_000);
 
 /* ---------- mapa: cartão desenhado, interativo sob demanda ---------- */
 $('#mapLoad').addEventListener('click', () => {
